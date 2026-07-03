@@ -1,0 +1,21 @@
+services:
+  # Optional local SMTP catcher so you can see OTP emails at http://localhost:8025
+  mailhog:
+    image: mailhog/mailhog:latest
+    ports:
+      - "1025:1025"   # SMTP
+      - "8025:8025"   # web UI
+
+  keycloak:
+    image: quay.io/keycloak/keycloak:26.2.0
+    command: ["start-dev"]
+    depends_on:
+      - mailhog
+    environment:
+      KC_BOOTSTRAP_ADMIN_USERNAME: admin
+      KC_BOOTSTRAP_ADMIN_PASSWORD: admin
+    volumes:
+      # Drop the built provider into Keycloak's providers dir.
+      - ./target/keycloak-multi-auth.jar:/opt/keycloak/providers/keycloak-multi-auth.jar
+    ports:
+      - "8080:8080"

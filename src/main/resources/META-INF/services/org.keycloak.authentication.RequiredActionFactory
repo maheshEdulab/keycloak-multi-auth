@@ -1,0 +1,3 @@
+com.mahesh.keycloak.multiauth.requiredaction.SetMpinRequiredActionFactory
+com.mahesh.keycloak.multiauth.requiredaction.ChangeMpinRequiredActionFactory
+com.mahesh.keycloak.multiauth.requiredaction.ResetMpinRequiredActionFactory

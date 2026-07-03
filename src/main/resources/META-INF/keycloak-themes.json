@@ -1,0 +1,12 @@
+{
+  "themes": [
+    {
+      "name": "multi-auth",
+      "types": ["login", "email"]
+    },
+    {
+      "name": "mahacet",
+      "types": ["login", "email"]
+    }
+  ]
+}

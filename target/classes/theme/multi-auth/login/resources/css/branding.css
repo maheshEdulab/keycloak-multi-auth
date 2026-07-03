@@ -1,0 +1,3 @@
+/* Neutral branding for the base multi-auth theme.
+   Child themes (e.g. "mahacet") override this file to add a logo + background. */
+.ma-brand { display: none; }
