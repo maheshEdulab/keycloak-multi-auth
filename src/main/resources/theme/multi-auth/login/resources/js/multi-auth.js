@@ -46,25 +46,28 @@
     });
   });
 
-  // --- OTP resend countdown -------------------------------------------------
-  var resendBtn = $("#ma-otp-resend");
-  if (resendBtn) {
-    var remaining = parseInt(MA.otpCooldown, 10);
-    if (isNaN(remaining) || remaining < 0) { remaining = 0; }
-    var label = resendBtn.getAttribute("data-label") || "Resend code";
-
+  // --- Resend countdowns (OTP code, verification link) ---------------------
+  function countdown(btn, seconds, fallbackLabel) {
+    if (!btn) { return; }
+    var remaining = parseInt(seconds, 10);
+    if (isNaN(remaining) || remaining <= 0) { return; }
+    var label = btn.getAttribute("data-label") || fallbackLabel;
     (function tick() {
       if (remaining > 0) {
-        resendBtn.disabled = true;
-        resendBtn.textContent = label + " (" + remaining + "s)";
+        btn.disabled = true;
+        btn.textContent = label + " (" + remaining + "s)";
         remaining -= 1;
         setTimeout(tick, 1000);
       } else {
-        resendBtn.disabled = false;
-        resendBtn.textContent = label;
+        btn.disabled = false;
+        btn.innerHTML = '<span class="ma-btn-text"></span>';
+        btn.firstChild.textContent = label;
       }
     })();
   }
+
+  countdown($("#ma-otp-resend"), MA.otpCooldown, "Resend code");
+  countdown($("#ma-verify-send"), MA.verifyCooldown, "Resend verification link");
 
   // --- Submit spinners ------------------------------------------------------
   // IMPORTANT: never set button.disabled here. A submit button disabled during

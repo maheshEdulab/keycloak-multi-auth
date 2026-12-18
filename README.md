@@ -32,15 +32,20 @@ keycloak-multi-auth/
 ├── src/main/java/com/mahesh/keycloak/multiauth/
 │   ├── MultiAuthConstants.java
 │   ├── authenticator/         MultiAuthAuthenticator (+Factory)      — the SPA login
+│   │                          RequireMpinSetupAuthenticator (+Factory) — force MPIN creation after login
+│   │                          ResetMpinActionAuthenticator (+Factory)  — new MPIN in the "forgot" flow
 │   ├── credential/            MpinCredential{Model,Data,SecretData,Provider,Factory}, MpinHash
 │   ├── otp/                   SecureOtp, EmailOtpService              — email OTP lifecycle
 │   ├── config/                MultiAuthConfig                        — typed admin config
+│   ├── verifyemail/           MultiAuthVerifyEmailActionToken (+Handler) — "verify your email" link
 │   └── requiredaction/        Set/Change/Reset MPIN required actions
 └── src/main/resources/
-    ├── META-INF/services/…    SPI registrations (authenticator, required actions, credential)
+    ├── META-INF/services/…    SPI registrations (authenticator, required actions, credential,
+    │                          action-token handler)
     ├── META-INF/keycloak-themes.json
     └── theme/multi-auth/
         ├── login/  theme.properties, multi-auth-login.ftl, multi-auth-mpin-config.ftl,
+        │           multi-auth-mpin-change.ftl, multi-auth-mpin-reset.ftl,
         │           messages/, resources/css/multi-auth.css, resources/js/multi-auth.js
         └── email/  html/ + text/ email-otp.ftl, messages/
 ```
@@ -113,6 +118,21 @@ multi-auth-browser
 
 That single execution renders all three tabs and handles every method.
 
+**Optional — force every user to create an MPIN.** Put the login step in a
+sub-flow and add **"Require MPIN Setup"** (Required) *after* it:
+```
+multi-auth-browser
+├─ Cookie ................................................ Alternative
+└─ login (sub-flow) ...................................... Alternative
+   ├─ Multi-Auth Login (Password / MPIN / Email OTP) .... Required
+   └─ Require MPIN Setup ................................. Required
+```
+A user without an MPIN gets the **Set MPIN** page right after signing in.
+
+**Optional — reset MPIN from "Forgot password?".** In a copy of the
+**reset credentials** flow, add **"Reset MPIN Action"** (Required) after the
+identity-check steps. The user is then asked to choose a new MPIN.
+
 ## 4. Admin configuration (per execution)
 
 Gear icon on the *Multi-Auth Login* execution:
@@ -128,7 +148,7 @@ Gear icon on the *Multi-Auth Login* execution:
 | OTP max attempts | 3 | wrong entries before invalidation |
 | OTP resend cooldown (seconds) | 30 | wait between sends |
 | OTP max resends | 3 | resends per login attempt |
-| Email OTP only for verified emails | on | require verified email |
+| Email OTP only for verified emails | on | require verified email (unverified users are offered a verification link) |
 | SMTP sender name | — | passed to the email template |
 
 A disabled method's tab is hidden **and** the authenticator rejects that method
@@ -143,6 +163,28 @@ server-side.
   password**. (Assign it to a user in Users → Required actions.)
 - On the login page, if a user tries MPIN before setting one, they're shown a
   hint to sign in another way and create it — login isn't hard-failed.
+- **On the login page itself (MPIN tab), no login needed first:**
+  - **Change MPIN** — username + current MPIN + new MPIN (twice).
+  - **Forgot MPIN** — enter email → receive an OTP → enter OTP + new MPIN (twice).
+  After either, the user returns to the MPIN tab with a success message.
+
+## 5a. Email OTP with an unverified email
+
+When *Email OTP only for verified emails* is on and the address isn't verified,
+the Email OTP tab no longer dead-ends. It shows **Send verification link**:
+
+1. The user clicks it; a signed, time-limited link is emailed with the realm's
+   standard *verify email* template (lifespan: Realm settings → Tokens → *User-
+   initiated action lifespan*, or its *Verify email* override). Resends follow
+   the OTP resend cooldown / max-resend settings.
+2. Opening the link marks the email **verified** (event `VERIFY_EMAIL`). It never
+   signs the user in.
+   - **Same browser:** the user lands back on the login page, Email OTP tab, with
+     the address filled in and a "verified" message — they tap **Send code**.
+   - **Other device:** a "Your email address has been verified" page; the user
+     returns to the original tab and taps **I've verified my email - Send code**.
+3. The link only works for the address it was sent to (changing the email
+   invalidates it). Requires SMTP on the realm (section 3.2).
 
 ## 6. Try it
 
@@ -166,8 +208,10 @@ server-side.
 - **OTP hardening:** cryptographic RNG, one-time use (cleared on success),
   automatic expiry, capped attempts, resend cooldown + cap, per-user binding
   (replay-safe within the login attempt).
-- **No enumeration:** email OTP always reports "code sent"; MPIN/password use
-  generic errors.
+- **Account enumeration:** MPIN/password login use generic errors. Email OTP
+  and *Forgot MPIN* deliberately say when no account / a disabled account /
+  an unverified email is found (friendlier, but it reveals whether an email
+  is registered). Rely on brute-force detection and rate limiting.
 - **CSRF/XSS:** forms post to Keycloak's `${url.loginAction}` (CSRF-protected);
   all output goes through FreeMarker auto-escaping. No inline secrets in logs.
 - **Config, not hardcode:** every limit is an admin setting with safe defaults
@@ -175,5 +219,6 @@ server-side.
 
 ## Compatibility
 Keycloak 26+, Quarkus distribution, Maven. Built/verified against Keycloak
-26.2.0. Java 17 bytecode (runs on Keycloak's Java 21); set
+26.7.0 (26.7 changed `BruteForceProtector.failedLogin`, so build against the
+version you deploy to). Java 17 bytecode (runs on Keycloak's Java 21); set
 `<maven.compiler.release>21</maven.compiler.release>` to build for 21.

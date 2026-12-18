@@ -57,6 +57,25 @@
                                 <button type="button" class="ma-eye" data-target="ma-pw-password" aria-label="Show"></button>
                             </div>
                         </div>
+
+                        <#-- Built-in Keycloak "Remember me" + "Forgot password", shown only
+                             when the realm flags (Realm settings > Login) are enabled. -->
+                        <#if (realm.rememberMe && !usernameHidden??) || realm.resetPasswordAllowed>
+                            <div class="ma-inline">
+                                <#if realm.rememberMe && !usernameHidden??>
+                                    <label class="ma-remember">
+                                        <input type="checkbox" name="rememberMe" <#if (login.rememberMe)!false>checked</#if>/>
+                                        ${msg("rememberMe")}
+                                    </label>
+                                <#else>
+                                    <span></span>
+                                </#if>
+                                <#if realm.resetPasswordAllowed>
+                                    <a class="ma-link" href="${url.loginResetCredentialsUrl}">${msg("doForgotPassword")}</a>
+                                </#if>
+                            </div>
+                        </#if>
+
                         <button class="ma-btn" type="submit"><span class="ma-btn-text">${msg("multiAuthSignIn")}</span></button>
                     </form>
                 </#if>
@@ -83,7 +102,20 @@
                                 <button type="button" class="ma-eye" data-target="ma-mpin-pin" aria-label="Show"></button>
                             </div>
                         </div>
+
                         <button class="ma-btn" type="submit"><span class="ma-btn-text">${msg("multiAuthSignIn")}</span></button>
+
+                        <#-- Manage MPIN inline: Change (needs current MPIN) and Reset (email
+                             OTP). Reset is gated by the same realm flag as forgot-password
+                             (Realm settings > Login > Forgot password). -->
+                        <div class="ma-inline">
+                            <button class="ma-link" type="submit" name="authAction" value="change_show">${msg("multiAuthChangeMpin")}</button>
+                            <#if realm.resetPasswordAllowed>
+                                <button class="ma-link" type="submit" name="authAction" value="reset_show">${msg("multiAuthResetMpin")}</button>
+                            <#else>
+                                <span></span>
+                            </#if>
+                        </div>
                     </form>
                 </#if>
 
@@ -98,7 +130,24 @@
                                    autocomplete="email" value="${(prefillEmail!'')}"/>
                         </div>
 
-                        <#if otpSent?? && otpSent>
+                        <#if emailNotVerified?? && emailNotVerified>
+                            <#-- Email not verified: offer a verification link instead of a dead end. -->
+                            <div class="ma-note ma-note-warn">
+                                <#if verifyLinkSent?? && verifyLinkSent>
+                                    ${msg("multiAuthVerifyLinkSentHelp")}
+                                <#else>
+                                    ${msg("multiAuthVerifyEmailHelp")}
+                                </#if>
+                            </div>
+                            <button class="ma-btn" type="submit" name="authAction" value="send_verify"
+                                    id="ma-verify-send"
+                                    data-label="${msg(((verifyLinkSent!false))?then('multiAuthResendVerifyLink','multiAuthSendVerifyLink'))}">
+                                <span class="ma-btn-text">${msg(((verifyLinkSent!false))?then('multiAuthResendVerifyLink','multiAuthSendVerifyLink'))}</span>
+                            </button>
+                            <button class="ma-btn ma-btn-ghost" type="submit" name="authAction" value="send">
+                                <span class="ma-btn-text">${msg("multiAuthVerifiedSendCode")}</span>
+                            </button>
+                        <#elseif otpSent?? && otpSent>
                             <div class="ma-field">
                                 <label for="ma-otp-code">${msg("multiAuthOtpCode")}</label>
                                 <input id="ma-otp-code" class="ma-input" name="otp" type="text"
@@ -130,7 +179,8 @@
             window.MA = {
                 activeMethod: "${activeMethod}",
                 otpSent: ${(otpSent?? && otpSent)?c},
-                otpCooldown: ${(otpCooldownRemaining!0)?c}
+                otpCooldown: ${(otpCooldownRemaining!0)?c},
+                verifyCooldown: ${(verifyCooldownRemaining!0)?c}
             };
         </script>
         <script src="${url.resourcesPath}/js/multi-auth.js"></script>

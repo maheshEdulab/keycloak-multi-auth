@@ -12,6 +12,10 @@ public final class MultiAuthConstants {
 
     // --- provider ids ------------------------------------------------------
     public static final String AUTHENTICATOR_ID = "multi-auth-authenticator";
+    /** Post-login step: queues "Set MPIN" for users who have none. */
+    public static final String REQUIRE_MPIN_SETUP_ID = "multi-auth-require-mpin-setup";
+    /** Reset-credentials step: queues "Set MPIN" so a forgotten MPIN is replaced. */
+    public static final String RESET_MPIN_ACTION_ID = "multi-auth-reset-mpin-action";
     public static final String MPIN_CREDENTIAL_TYPE = "mpin";
 
     public static final String RA_SET_MPIN = "multi-auth-set-mpin";
@@ -24,6 +28,8 @@ public final class MultiAuthConstants {
     public static final String FIELD_USERNAME = "username";
     public static final String FIELD_PASSWORD = "password";
     public static final String FIELD_MPIN = "mpin";
+    public static final String FIELD_CURRENT_MPIN = "currentMpin";   // change MPIN
+    public static final String FIELD_MPIN_CONFIRM = "mpinConfirm";   // change / reset MPIN
     public static final String FIELD_EMAIL = "email";
     public static final String FIELD_OTP = "otp";
 
@@ -39,6 +45,14 @@ public final class MultiAuthConstants {
     public static final String NOTE_OTP_LAST_SENT = "maOtpLastSent";  // epoch seconds
     public static final String NOTE_OTP_RESENDS = "maOtpResends";     // used
     public static final String NOTE_OTP_USER = "maOtpUserId";
+
+    // --- email verification link (sent from the Email OTP tab) -------------
+    /** Action-token type of the "verify your email" link. */
+    public static final String VERIFY_EMAIL_TOKEN_TYPE = "multi-auth-verify-email";
+    public static final String NOTE_VERIFY_LAST_SENT = "maVerifyLastSent";    // epoch seconds
+    public static final String NOTE_VERIFY_SENDS = "maVerifySends";           // links sent
+    /** Set by the link handler (same browser): the email that was just verified. */
+    public static final String NOTE_EMAIL_VERIFIED_NOTICE = "maEmailVerifiedNotice";
 
     // --- authenticator config keys -----------------------------------------
     public static final String CFG_ENABLE_PASSWORD = "enablePassword";
@@ -64,5 +78,7 @@ public final class MultiAuthConstants {
     // --- templates ---------------------------------------------------------
     public static final String LOGIN_TEMPLATE = "multi-auth-login.ftl";
     public static final String MPIN_CONFIG_TEMPLATE = "multi-auth-mpin-config.ftl";
+    public static final String MPIN_CHANGE_TEMPLATE = "multi-auth-mpin-change.ftl";
+    public static final String MPIN_RESET_TEMPLATE = "multi-auth-mpin-reset.ftl";
     public static final String EMAIL_OTP_TEMPLATE = "email-otp.ftl";
 }
