@@ -76,6 +76,10 @@
 .ma-row { display: flex; gap: 10px; }
 .ma-row .ma-btn { margin-top: 0; }
 
+.ma-inline { display: flex; justify-content: space-between; align-items: center; margin: 4px 0 6px; font-size: 13px; }
+.ma-remember { display: flex; align-items: center; gap: 6px; color: var(--ma-muted); cursor: pointer; margin: 0; }
+.ma-remember input { width: auto; }
+
 .ma-hint { font-size: 12px; color: var(--ma-muted); margin-top: 10px; text-align: center; }
 .ma-link { color: var(--ma-accent); cursor: pointer; font-weight: 600; background: none; border: 0; padding: 0; }
 
@@ -90,6 +94,11 @@
   border: 1px dashed var(--ma-line); border-radius: 9px; padding: 12px;
   font-size: 13px; color: var(--ma-muted); margin-bottom: 12px; background: #f8fafc;
 }
+
+.ma-note-warn {
+  border: 1px solid #fcd34d; border-style: solid; background: #fffbeb; color: #92400e;
+}
+.ma-btn-ghost + .ma-btn, .ma-btn + .ma-btn-ghost { margin-top: 10px; }
 
 @media (max-width: 480px) {
   .ma-tab { font-size: 13px; padding: 9px 4px; }
