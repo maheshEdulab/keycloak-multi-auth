@@ -1,5 +1,6 @@
 package com.mahesh.keycloak.multiauth.authenticator;
 
+import java.util.Set;
 import java.util.concurrent.TimeUnit;
 
 import jakarta.ws.rs.core.MultivaluedMap;
@@ -36,7 +37,9 @@ import com.mahesh.keycloak.multiauth.credential.MpinCredentialModel;
 import com.mahesh.keycloak.multiauth.credential.MpinCredentialProvider;
 import com.mahesh.keycloak.multiauth.credential.MpinCredentialProviderFactory;
 import com.mahesh.keycloak.multiauth.credential.MpinHash;
+import com.mahesh.keycloak.multiauth.credential.MpinPolicy;
 import com.mahesh.keycloak.multiauth.otp.EmailOtpService;
+import com.mahesh.keycloak.multiauth.otp.EmailOtpService.Purpose;
 import com.mahesh.keycloak.multiauth.verifyemail.MultiAuthVerifyEmailActionToken;
 
 /**
@@ -53,6 +56,12 @@ import com.mahesh.keycloak.multiauth.verifyemail.MultiAuthVerifyEmailActionToken
  *       verification link first (see {@link MultiAuthVerifyEmailActionToken}).</li>
  * </ul>
  *
+ * <p><b>Security.</b> Every secret check (password, MPIN, current MPIN, OTP) is
+ * refused while the account is locked by the realm's brute-force detection and
+ * records a failure when wrong, so guessing is bounded across sessions. OTPs are
+ * bound to a user and a purpose, sends are rate limited per login attempt and per
+ * user, and the "verified email only" rule applies to every OTP that is sent.
+ *
  * <p>A fresh instance is created per request (see the factory), so the per-request
  * fields below are safe and let {@link #createLoginForm} re-render the same page
  * (with all tabs and state) on every challenge — no page reloads client-side.
@@ -61,8 +70,8 @@ public class MultiAuthAuthenticator extends AbstractUsernameFormAuthenticator {
 
     private static final Logger log = Logger.getLogger(MultiAuthAuthenticator.class);
 
-    /** A new MPIN must be 4 to 8 digits. */
-    private static final String MPIN_PATTERN = "\\d{4,8}";
+    private static final Set<String> METHODS = Set.of(
+            MultiAuthConstants.METHOD_PASSWORD, MultiAuthConstants.METHOD_MPIN, MultiAuthConstants.METHOD_EMAIL_OTP);
 
     private MultiAuthConfig config;
     private String activeMethod = MultiAuthConstants.METHOD_PASSWORD;
@@ -106,14 +115,19 @@ public class MultiAuthAuthenticator extends AbstractUsernameFormAuthenticator {
         this.config = MultiAuthConfig.from(context.getAuthenticatorConfig());
         MultivaluedMap<String, String> form = context.getHttpRequest().getDecodedFormParameters();
 
+        // Only known methods are accepted (the value is also rendered back into the page).
         String method = orDefault(form.getFirst(MultiAuthConstants.FIELD_METHOD), MultiAuthConstants.METHOD_PASSWORD);
+        if (!METHODS.contains(method)) {
+            this.activeMethod = firstEnabledMethod();
+            context.challenge(errorForm(context, "multiAuthMethodInvalid"));
+            return;
+        }
         this.activeMethod = method;
 
         switch (method) {
             case MultiAuthConstants.METHOD_PASSWORD -> handlePassword(context, form);
             case MultiAuthConstants.METHOD_MPIN -> handleMpin(context, form);
-            case MultiAuthConstants.METHOD_EMAIL_OTP -> handleEmailOtp(context, form);
-            default -> context.challenge(errorForm(context, "multiAuthMethodInvalid"));
+            default -> handleEmailOtp(context, form);
         }
     }
 
@@ -123,7 +137,14 @@ public class MultiAuthAuthenticator extends AbstractUsernameFormAuthenticator {
 
     private void handlePassword(AuthenticationFlowContext context, MultivaluedMap<String, String> form) {
         if (!config.isPasswordEnabled()) {
+            this.activeMethod = firstEnabledMethod();
             context.challenge(errorForm(context, "multiAuthMethodDisabled"));
+            return;
+        }
+        String username = trim(form.getFirst(MultiAuthConstants.FIELD_USERNAME));
+        this.prefillUsername = username;
+        if (isBlank(username) || isBlank(form.getFirst(MultiAuthConstants.FIELD_PASSWORD))) {
+            context.challenge(errorForm(context, "multiAuthMissingPassword"));
             return;
         }
         // Delegates the full flow: user lookup, brute-force, password policy,
@@ -140,6 +161,7 @@ public class MultiAuthAuthenticator extends AbstractUsernameFormAuthenticator {
 
     private void handleMpin(AuthenticationFlowContext context, MultivaluedMap<String, String> form) {
         if (!config.isMpinEnabled()) {
+            this.activeMethod = firstEnabledMethod();
             context.challenge(errorForm(context, "multiAuthMethodDisabled"));
             return;
         }
@@ -148,18 +170,22 @@ public class MultiAuthAuthenticator extends AbstractUsernameFormAuthenticator {
         // selected by authAction. No action (or "login") is a normal MPIN login.
         String action = orDefault(form.getFirst(MultiAuthConstants.FIELD_ACTION), "login");
         switch (action) {
-            case "change_show" -> context.challenge(mpinChangeForm(context, null, null));
+            case "change_show" -> context.challenge(mpinChangeForm(context, null));
             case "change_submit" -> processMpinChange(context, form);
-            case "reset_show" -> {
-                this.otpSent = false;
-                context.challenge(mpinResetForm(context, null, null));
+            case "reset_show", "reset_send", "reset_verify" -> {
+                // "Forgot MPIN" follows the realm's "Forgot password" switch — enforced
+                // here, not only by hiding the link.
+                if (!context.getRealm().isResetPasswordAllowed()) {
+                    context.challenge(errorForm(context, "multiAuthResetMpinDisabled"));
+                } else if ("reset_show".equals(action)) {
+                    context.challenge(mpinResetForm(context, null, null));
+                } else if ("reset_send".equals(action)) {
+                    resetSendOtp(context, form);
+                } else {
+                    resetVerifyAndSet(context, form);
+                }
             }
-            case "reset_send" -> resetSendOtp(context, form);
-            case "reset_verify" -> resetVerifyAndSet(context, form);
-            case "back" -> {
-                this.activeMethod = MultiAuthConstants.METHOD_MPIN;
-                context.challenge(createLoginForm(context.form()));
-            }
+            case "back" -> context.challenge(createLoginForm(context.form()));
             default -> mpinLogin(context, form);
         }
     }
@@ -176,8 +202,9 @@ public class MultiAuthAuthenticator extends AbstractUsernameFormAuthenticator {
 
         UserModel user = findUser(context, username);
         if (user == null) {
+            // Same message as a wrong MPIN, so usernames can't be probed here.
             context.getEvent().error(Errors.USER_NOT_FOUND);
-            context.forceChallenge(errorForm(context, "multiAuthInvalidCredentials"));
+            context.forceChallenge(errorForm(context, "multiAuthInvalidMpin"));
             return;
         }
         if (!enabledUser(context, user)) {
@@ -214,32 +241,42 @@ public class MultiAuthAuthenticator extends AbstractUsernameFormAuthenticator {
         this.prefillUsername = username;
 
         if (isBlank(username) || isBlank(currentMpin) || isBlank(newMpin)) {
-            context.challenge(mpinChangeForm(context, "multiAuthMissingMpin", null));
+            context.challenge(mpinChangeForm(context, "multiAuthMissingMpinChange"));
             return;
         }
-        if (!newMpin.matches(MPIN_PATTERN)) {
-            context.challenge(mpinChangeForm(context, "multiAuthMpinInvalidFormat", null));
-            return;
-        }
-        if (!newMpin.equals(confirm)) {
-            context.challenge(mpinChangeForm(context, "multiAuthMpinMismatch", null));
+        String policyError = MpinPolicy.validate(newMpin, confirm);
+        if (policyError != null) {
+            context.challenge(mpinChangeForm(context, policyError));
             return;
         }
 
+        // One generic answer for "no such user", "no MPIN" and "wrong MPIN", so this
+        // screen can't be used to discover accounts.
         UserModel user = findUser(context, username);
-        if (user == null || !user.isEnabled()
-                || !user.credentialManager().isConfiguredFor(MpinCredentialModel.TYPE)) {
-            context.challenge(mpinChangeForm(context, "multiAuthInvalidCredentials", null));
+        if (user == null || !user.credentialManager().isConfiguredFor(MpinCredentialModel.TYPE)) {
+            context.getEvent().event(EventType.UPDATE_CREDENTIAL).error(Errors.INVALID_USER_CREDENTIALS);
+            context.challenge(mpinChangeForm(context, "multiAuthChangeMpinInvalid"));
+            return;
+        }
+        String blocked = blockedReason(context, user);
+        if (blocked != null) {
+            context.challenge(mpinChangeForm(context, blocked));
             return;
         }
 
         CredentialInput current = new UserCredentialModel(null, MpinCredentialModel.TYPE, currentMpin);
         if (!user.credentialManager().isValid(current)) {
-            context.challenge(mpinChangeForm(context, "multiAuthCurrentMpinWrong", null));
+            // Counts toward the realm's brute-force lockout, like a failed login.
+            recordBruteForce(context, user);
+            context.getEvent().clone().event(EventType.UPDATE_CREDENTIAL).user(user)
+                    .error(Errors.INVALID_USER_CREDENTIALS);
+            context.challenge(mpinChangeForm(context, "multiAuthChangeMpinInvalid"));
             return;
         }
 
         setMpinCredential(context, user, newMpin);
+        context.getEvent().clone().event(EventType.UPDATE_CREDENTIAL).user(user)
+                .detail(Details.CREDENTIAL_TYPE, MpinCredentialModel.TYPE).success();
         this.activeMethod = MultiAuthConstants.METHOD_MPIN;
         context.challenge(createLoginForm(context.form().setSuccess("multiAuthMpinChanged")));
     }
@@ -247,7 +284,6 @@ public class MultiAuthAuthenticator extends AbstractUsernameFormAuthenticator {
     // --- Forgot MPIN (email OTP, then a new MPIN) ----------------------------
 
     private void resetSendOtp(AuthenticationFlowContext context, MultivaluedMap<String, String> form) {
-        this.otpSent = false;
         String email = trim(form.getFirst(MultiAuthConstants.FIELD_EMAIL));
         this.prefillEmail = email;
 
@@ -258,29 +294,49 @@ public class MultiAuthAuthenticator extends AbstractUsernameFormAuthenticator {
 
         UserModel user = context.getSession().users().getUserByEmail(context.getRealm(), email);
         if (user == null) {
+            context.getEvent().error(Errors.USER_NOT_FOUND);
             context.challenge(mpinResetForm(context, "multiAuthOtpNoAccount", null));
             return;
         }
-        if (!user.isEnabled()) {
-            context.challenge(mpinResetForm(context, "multiAuthOtpDisabled", null));
+        String blocked = blockedReason(context, user);
+        if (blocked != null) {
+            context.challenge(mpinResetForm(context, blocked, null));
+            return;
+        }
+        // Same rule as Email OTP login: never send a code to an unverified address.
+        if (config.isEmailVerifiedOnly() && !user.isEmailVerified()) {
+            context.challenge(mpinResetForm(context, "multiAuthResetNeedsVerifiedEmail", null));
             return;
         }
 
         EmailOtpService otp = new EmailOtpService(context.getSession(), config);
-        EmailOtpService.SendResult result = otp.sendOtp(context.getAuthenticationSession(), user, false);
-        log.infof("MPIN reset OTP for '%s' -> %s", user.getUsername(), result);
-        if (result == EmailOtpService.SendResult.EMAIL_FAILED) {
-            context.challenge(mpinResetForm(context, "multiAuthOtpEmailFailed", null));
-            return;
+        AuthenticationSessionModel authSession = context.getAuthenticationSession();
+        EmailOtpService.SendResult result = otp.sendOtp(authSession, user, Purpose.MPIN_RESET);
+        log.debugf("MPIN reset OTP for user '%s' -> %s", user.getUsername(), result);
+        this.otpCooldownRemaining = otp.remainingCooldown(authSession);
+        switch (result) {
+            case SENT -> {
+                this.otpSent = true;
+                context.challenge(mpinResetForm(context, null, "multiAuthOtpSent"));
+            }
+            case COOLDOWN -> {
+                this.otpSent = hasPendingOtp(authSession);
+                context.challenge(mpinResetForm(context, "multiAuthOtpCooldown", null));
+            }
+            case MAX_RESEND -> {
+                this.otpSent = hasPendingOtp(authSession);
+                context.challenge(mpinResetForm(context, "multiAuthOtpMaxResend", null));
+            }
+            default -> context.challenge(mpinResetForm(context, "multiAuthOtpEmailFailed", null));
         }
-
-        this.otpSent = true;
-        this.otpCooldownRemaining = config.getOtpResendCooldown();
-        context.challenge(mpinResetForm(context, null, "multiAuthOtpSent"));
     }
 
     private void resetVerifyAndSet(AuthenticationFlowContext context, MultivaluedMap<String, String> form) {
+        AuthenticationSessionModel authSession = context.getAuthenticationSession();
+        EmailOtpService otp = new EmailOtpService(context.getSession(), config);
         this.otpSent = true;
+        this.otpCooldownRemaining = otp.remainingCooldown(authSession);
+
         String email = trim(form.getFirst(MultiAuthConstants.FIELD_EMAIL));
         String code = trim(form.getFirst(MultiAuthConstants.FIELD_OTP));
         String newMpin = trim(form.getFirst(MultiAuthConstants.FIELD_MPIN));
@@ -293,36 +349,51 @@ public class MultiAuthAuthenticator extends AbstractUsernameFormAuthenticator {
         }
         UserModel user = context.getSession().users().getUserByEmail(context.getRealm(), email);
         if (user == null) {
+            this.otpSent = false;
             context.challenge(mpinResetForm(context, "multiAuthOtpNoAccount", null));
+            return;
+        }
+        String blocked = blockedReason(context, user);
+        if (blocked != null) {
+            context.challenge(mpinResetForm(context, blocked, null));
             return;
         }
         if (isBlank(code)) {
             context.challenge(mpinResetForm(context, "multiAuthMissingOtp", null));
             return;
         }
-        if (newMpin == null || !newMpin.matches(MPIN_PATTERN)) {
-            context.challenge(mpinResetForm(context, "multiAuthMpinInvalidFormat", null));
-            return;
-        }
-        if (!newMpin.equals(confirm)) {
-            context.challenge(mpinResetForm(context, "multiAuthMpinMismatch", null));
+        String policyError = MpinPolicy.validate(newMpin, confirm);
+        if (policyError != null) {
+            context.challenge(mpinResetForm(context, policyError, null));
             return;
         }
 
-        EmailOtpService otp = new EmailOtpService(context.getSession(), config);
-        EmailOtpService.VerifyResult result = otp.verify(context.getAuthenticationSession(), user, code);
-        log.infof("MPIN reset verify for '%s' -> %s", user.getUsername(), result);
+        EmailOtpService.VerifyResult result = otp.verify(authSession, user, code, Purpose.MPIN_RESET);
+        log.debugf("MPIN reset verify for user '%s' -> %s", user.getUsername(), result);
         switch (result) {
             case OK -> {
                 setMpinCredential(context, user, newMpin);
+                context.getEvent().clone().event(EventType.UPDATE_CREDENTIAL).user(user)
+                        .detail(Details.CREDENTIAL_TYPE, MpinCredentialModel.TYPE).success();
                 this.otpSent = false;
                 this.prefillUsername = user.getUsername();
                 this.activeMethod = MultiAuthConstants.METHOD_MPIN;
                 context.challenge(createLoginForm(context.form().setSuccess("multiAuthMpinReset")));
             }
-            case TOO_MANY_ATTEMPTS -> context.challenge(mpinResetForm(context, "multiAuthOtpTooMany", null));
-            case INVALID -> context.challenge(mpinResetForm(context, "multiAuthOtpInvalid", null));
-            default -> context.challenge(mpinResetForm(context, "multiAuthOtpExpired", null));
+            case INVALID -> {
+                recordBruteForce(context, user);
+                context.challenge(mpinResetForm(context, "multiAuthOtpInvalidLeft", null,
+                        otp.remainingAttempts(authSession)));
+            }
+            case TOO_MANY_ATTEMPTS -> {
+                recordBruteForce(context, user);
+                this.otpSent = false;
+                context.challenge(mpinResetForm(context, "multiAuthOtpTooMany", null));
+            }
+            default -> {
+                this.otpSent = false;
+                context.challenge(mpinResetForm(context, "multiAuthOtpExpired", null));
+            }
         }
     }
 
@@ -334,16 +405,16 @@ public class MultiAuthAuthenticator extends AbstractUsernameFormAuthenticator {
                 MpinHash.encode(mpin, MpinHash.DEFAULT_ITERATIONS, mpin.length()));
     }
 
-    private Response mpinChangeForm(AuthenticationFlowContext context, String errorKey, String infoKey) {
+    private Response mpinChangeForm(AuthenticationFlowContext context, String errorKey) {
         LoginFormsProvider form = context.form()
                 .setAttribute("mpinLength", config.getMpinLength())
                 .setAttribute("prefillUsername", prefillUsername == null ? "" : prefillUsername);
         if (errorKey != null) form.setError(errorKey);
-        if (infoKey != null) form.setInfo(infoKey);
         return form.createForm(MultiAuthConstants.MPIN_CHANGE_TEMPLATE);
     }
 
-    private Response mpinResetForm(AuthenticationFlowContext context, String errorKey, String infoKey) {
+    private Response mpinResetForm(AuthenticationFlowContext context, String errorKey, String infoKey,
+                                   Object... params) {
         LoginFormsProvider form = context.form()
                 .setAttribute("mpinLength", config.getMpinLength())
                 .setAttribute("otpLength", config.getOtpLength())
@@ -351,8 +422,8 @@ public class MultiAuthAuthenticator extends AbstractUsernameFormAuthenticator {
                 .setAttribute("otpMaxResend", config.getOtpMaxResend())
                 .setAttribute("otpCooldownRemaining", otpCooldownRemaining)
                 .setAttribute("prefillEmail", prefillEmail == null ? "" : prefillEmail);
-        if (errorKey != null) form.setError(errorKey);
-        if (infoKey != null) form.setInfo(infoKey);
+        if (errorKey != null) form.setError(errorKey, withCooldown(errorKey, params));
+        if (infoKey != null) form.setSuccess(infoKey);
         return form.createForm(MultiAuthConstants.MPIN_RESET_TEMPLATE);
     }
 
@@ -362,6 +433,7 @@ public class MultiAuthAuthenticator extends AbstractUsernameFormAuthenticator {
 
     private void handleEmailOtp(AuthenticationFlowContext context, MultivaluedMap<String, String> form) {
         if (!config.isEmailOtpEnabled()) {
+            this.activeMethod = firstEnabledMethod();
             context.challenge(errorForm(context, "multiAuthMethodDisabled"));
             return;
         }
@@ -370,17 +442,15 @@ public class MultiAuthAuthenticator extends AbstractUsernameFormAuthenticator {
         EmailOtpService otp = new EmailOtpService(context.getSession(), config);
         String action = orDefault(form.getFirst(MultiAuthConstants.FIELD_ACTION), "send");
 
-        if ("verify".equals(action)) {
-            verifyEmailOtp(context, form, otp, authSession);
-        } else if ("send_verify".equals(action)) {
-            sendVerificationLink(context, form, authSession);
-        } else {
-            sendEmailOtp(context, form, otp, authSession, "resend".equals(action));
+        switch (action) {
+            case "verify" -> verifyEmailOtp(context, form, otp, authSession);
+            case "send_verify" -> sendVerificationLink(context, form, authSession);
+            default -> sendEmailOtp(context, form, otp, authSession);
         }
     }
 
     private void sendEmailOtp(AuthenticationFlowContext context, MultivaluedMap<String, String> form,
-                              EmailOtpService otp, AuthenticationSessionModel authSession, boolean resend) {
+                              EmailOtpService otp, AuthenticationSessionModel authSession) {
         String email = trim(form.getFirst(MultiAuthConstants.FIELD_EMAIL));
         this.prefillEmail = email;
 
@@ -392,52 +462,45 @@ public class MultiAuthAuthenticator extends AbstractUsernameFormAuthenticator {
         RealmModel realm = context.getRealm();
         UserModel user = context.getSession().users().getUserByEmail(realm, email);
 
-        // Tell the user plainly why no code was sent (no account / disabled /
-        // email not verified).
+        // Tell the user plainly why no code was sent.
         if (user == null) {
-            log.warnf("Email OTP: no account for email '%s'", email);
+            log.debug("Email OTP: no account for the submitted email");
             context.getEvent().error(Errors.USER_NOT_FOUND);
             context.challenge(errorForm(context, "multiAuthOtpNoAccount"));
             return;
         }
-        if (!user.isEnabled()) {
-            log.warnf("Email OTP: user '%s' is disabled", user.getUsername());
-            context.challenge(errorForm(context, "multiAuthOtpDisabled"));
+        String blocked = blockedReason(context, user);
+        if (blocked != null) {
+            context.challenge(errorForm(context, blocked));
             return;
         }
         if (config.isEmailVerifiedOnly() && !user.isEmailVerified()) {
             // Don't dead-end: the page offers to email a verification link.
-            log.warnf("Email OTP: user '%s' email not verified", user.getUsername());
+            log.debugf("Email OTP: user '%s' email not verified", user.getUsername());
             this.emailNotVerified = true;
             this.verifyCooldownRemaining = verifyLinkCooldown(authSession);
             context.challenge(errorForm(context, "multiAuthOtpNotVerified"));
             return;
         }
 
-        EmailOtpService.SendResult result = otp.sendOtp(authSession, user, resend);
-        log.infof("Email OTP send for user '%s' (resend=%b) -> %s", user.getUsername(), resend, result);
+        EmailOtpService.SendResult result = otp.sendOtp(authSession, user, Purpose.LOGIN);
+        log.debugf("Email OTP send for user '%s' -> %s", user.getUsername(), result);
+        this.otpCooldownRemaining = otp.remainingCooldown(authSession);
         switch (result) {
-            case EMAIL_FAILED -> {
-                context.challenge(errorForm(context, "multiAuthOtpEmailFailed"));
-                return;
+            case SENT -> {
+                this.otpSent = true;
+                context.challenge(createLoginForm(context.form().setSuccess("multiAuthOtpSent")));
             }
             case COOLDOWN -> {
-                this.otpSent = true;
-                this.otpCooldownRemaining = otp.remainingCooldown(authSession);
+                this.otpSent = hasPendingOtp(authSession);
                 context.challenge(errorForm(context, "multiAuthOtpCooldown"));
-                return;
             }
             case MAX_RESEND -> {
-                this.otpSent = true;
+                this.otpSent = hasPendingOtp(authSession);
                 context.challenge(errorForm(context, "multiAuthOtpMaxResend"));
-                return;
             }
-            case SENT -> { /* fall through to the success message */ }
+            default -> context.challenge(errorForm(context, "multiAuthOtpEmailFailed"));
         }
-
-        this.otpSent = true;
-        this.otpCooldownRemaining = config.getOtpResendCooldown();
-        context.challenge(infoForm(context, "multiAuthOtpSent"));
     }
 
     // --- Email not verified: send a verification link ------------------------
@@ -445,8 +508,8 @@ public class MultiAuthAuthenticator extends AbstractUsernameFormAuthenticator {
     /**
      * Emails a signed verification link (realm's standard verify-email template)
      * to the account's address. Opening it marks the email verified; the user then
-     * signs in with Email OTP. Rate limited by the OTP resend cooldown and the
-     * max-resend count.
+     * signs in with Email OTP. Rate limited per login attempt (cooldown + max sends)
+     * and per user across sessions.
      */
     private void sendVerificationLink(AuthenticationFlowContext context, MultivaluedMap<String, String> form,
                                       AuthenticationSessionModel authSession) {
@@ -466,12 +529,13 @@ public class MultiAuthAuthenticator extends AbstractUsernameFormAuthenticator {
             context.challenge(errorForm(context, "multiAuthOtpNoAccount"));
             return;
         }
-        if (!user.isEnabled()) {
-            context.challenge(errorForm(context, "multiAuthOtpDisabled"));
+        String blocked = blockedReason(context, user);
+        if (blocked != null) {
+            context.challenge(errorForm(context, blocked));
             return;
         }
         if (user.isEmailVerified()) {
-            context.challenge(infoForm(context, "multiAuthEmailAlreadyVerified"));
+            context.challenge(createLoginForm(context.form().setSuccess("multiAuthEmailAlreadyVerified")));
             return;
         }
 
@@ -481,13 +545,19 @@ public class MultiAuthAuthenticator extends AbstractUsernameFormAuthenticator {
         if (cooldown > 0) {
             this.verifyLinkSent = true;
             this.verifyCooldownRemaining = cooldown;
-            context.challenge(errorForm(context, "multiAuthVerifyLinkCooldown"));
+            context.challenge(errorForm(context, "multiAuthVerifyLinkCooldown", cooldown));
             return;
         }
         int sends = readIntNote(authSession, MultiAuthConstants.NOTE_VERIFY_SENDS);
         if (sends > config.getOtpMaxResend()) {
             this.verifyLinkSent = true;
             context.challenge(errorForm(context, "multiAuthVerifyLinkMax"));
+            return;
+        }
+        if (!EmailOtpService.acquireUserCooldown(session, realm, user, "verify", config.getOtpResendCooldown())) {
+            this.verifyLinkSent = sends > 0;
+            this.verifyCooldownRemaining = config.getOtpResendCooldown();
+            context.challenge(errorForm(context, "multiAuthVerifyLinkCooldown", config.getOtpResendCooldown()));
             return;
         }
 
@@ -509,7 +579,7 @@ public class MultiAuthAuthenticator extends AbstractUsernameFormAuthenticator {
                     .setRealm(realm)
                     .setUser(user)
                     .setAuthenticationSession(authSession)
-                    .sendVerifyEmail(link, TimeUnit.SECONDS.toMinutes(lifespan));
+                    .sendVerifyEmail(link, Math.max(1, TimeUnit.SECONDS.toMinutes(lifespan)));
         } catch (EmailException e) {
             log.warnf("Failed to send verification link to user '%s': %s", user.getUsername(), e.getMessage());
             context.getEvent().clone().event(EventType.SEND_VERIFY_EMAIL).user(user)
@@ -522,7 +592,7 @@ public class MultiAuthAuthenticator extends AbstractUsernameFormAuthenticator {
         authSession.setAuthNote(MultiAuthConstants.NOTE_VERIFY_SENDS, String.valueOf(sends + 1));
         context.getEvent().clone().event(EventType.SEND_VERIFY_EMAIL).user(user)
                 .detail(Details.EMAIL, user.getEmail()).success();
-        log.infof("Verification link sent to user '%s'", user.getUsername());
+        log.debugf("Verification link sent to user '%s'", user.getUsername());
 
         this.verifyLinkSent = true;
         this.verifyCooldownRemaining = config.getOtpResendCooldown();
@@ -538,18 +608,6 @@ public class MultiAuthAuthenticator extends AbstractUsernameFormAuthenticator {
         try {
             int elapsed = Time.currentTime() - Integer.parseInt(lastSent);
             return Math.max(0, config.getOtpResendCooldown() - elapsed);
-        } catch (NumberFormatException e) {
-            return 0;
-        }
-    }
-
-    private static int readIntNote(AuthenticationSessionModel authSession, String note) {
-        String value = authSession.getAuthNote(note);
-        if (value == null) {
-            return 0;
-        }
-        try {
-            return Integer.parseInt(value);
         } catch (NumberFormatException e) {
             return 0;
         }
@@ -573,21 +631,39 @@ public class MultiAuthAuthenticator extends AbstractUsernameFormAuthenticator {
             context.challenge(errorForm(context, "multiAuthInvalidCredentials"));
             return;
         }
+        this.prefillEmail = user.getEmail();
+        String blocked = blockedReason(context, user);
+        if (blocked != null) {
+            this.otpSent = false;
+            otp.clear(authSession);
+            context.challenge(errorForm(context, blocked));
+            return;
+        }
         if (isBlank(code)) {
             context.challenge(errorForm(context, "multiAuthMissingOtp"));
             return;
         }
 
-        EmailOtpService.VerifyResult result = otp.verify(authSession, user, code);
-        log.infof("Email OTP verify for user '%s' -> %s", user.getUsername(), result);
+        EmailOtpService.VerifyResult result = otp.verify(authSession, user, code, Purpose.LOGIN);
+        log.debugf("Email OTP verify for user '%s' -> %s", user.getUsername(), result);
         switch (result) {
             case OK -> {
+                // Re-check the policy at the moment of login (email may have changed).
+                if (config.isEmailVerifiedOnly() && !user.isEmailVerified()) {
+                    this.otpSent = false;
+                    this.emailNotVerified = true;
+                    context.challenge(errorForm(context, "multiAuthOtpNotVerified"));
+                    return;
+                }
                 context.setUser(user);
                 context.success();
             }
-            case EXPIRED, NO_OTP, WRONG_USER -> {
-                this.otpSent = false;
-                context.challenge(errorForm(context, "multiAuthOtpExpired"));
+            case INVALID -> {
+                // Every wrong code counts toward the realm's brute-force lockout.
+                recordBruteForce(context, user);
+                context.getEvent().user(user).error(Errors.INVALID_USER_CREDENTIALS);
+                context.failureChallenge(AuthenticationFlowError.INVALID_CREDENTIALS,
+                        errorForm(context, "multiAuthOtpInvalidLeft", otp.remainingAttempts(authSession)));
             }
             case TOO_MANY_ATTEMPTS -> {
                 this.otpSent = false;
@@ -596,10 +672,9 @@ public class MultiAuthAuthenticator extends AbstractUsernameFormAuthenticator {
                 context.failureChallenge(AuthenticationFlowError.INVALID_CREDENTIALS,
                         errorForm(context, "multiAuthOtpTooMany"));
             }
-            case INVALID -> {
-                context.getEvent().user(user).error(Errors.INVALID_USER_CREDENTIALS);
-                context.failureChallenge(AuthenticationFlowError.INVALID_CREDENTIALS,
-                        errorForm(context, "multiAuthOtpInvalid"));
+            default -> { // EXPIRED, NO_OTP, WRONG_USER
+                this.otpSent = false;
+                context.challenge(errorForm(context, "multiAuthOtpExpired"));
             }
         }
     }
@@ -619,12 +694,18 @@ public class MultiAuthAuthenticator extends AbstractUsernameFormAuthenticator {
         return "multiAuthInvalidCredentials";
     }
 
-    private Response errorForm(AuthenticationFlowContext context, String messageKey) {
-        return createLoginForm(context.form().setError(messageKey));
+    private Response errorForm(AuthenticationFlowContext context, String messageKey, Object... params) {
+        return createLoginForm(context.form().setError(messageKey, withCooldown(messageKey, params)));
     }
 
-    private Response infoForm(AuthenticationFlowContext context, String messageKey) {
-        return createLoginForm(context.form().setInfo(messageKey));
+    /** Cooldown messages show the seconds left: fill {0} when the caller didn't. */
+    private Object[] withCooldown(String messageKey, Object[] params) {
+        if (params.length == 0 && "multiAuthOtpCooldown".equals(messageKey)) {
+            // A cooldown set by another session isn't visible here: show the full wait.
+            int seconds = otpCooldownRemaining > 0 ? otpCooldownRemaining : config.getOtpResendCooldown();
+            return new Object[] { Math.max(1, seconds) };
+        }
+        return params;
     }
 
     private void decorate(LoginFormsProvider form) {
@@ -667,12 +748,46 @@ public class MultiAuthAuthenticator extends AbstractUsernameFormAuthenticator {
         return user;
     }
 
+    /**
+     * Why this user may not use a secret right now, as a message key: account
+     * disabled, or temporarily locked by brute-force detection. {@code null} = OK.
+     */
+    private String blockedReason(AuthenticationFlowContext context, UserModel user) {
+        if (!user.isEnabled()) {
+            context.getEvent().user(user).error(Errors.USER_DISABLED);
+            return "multiAuthOtpDisabled";
+        }
+        RealmModel realm = context.getRealm();
+        if (realm.isBruteForceProtected() && context.getSession().getProvider(BruteForceProtector.class)
+                .isTemporarilyDisabled(context.getSession(), realm, user)) {
+            context.getEvent().user(user).error(Errors.USER_TEMPORARILY_DISABLED);
+            return "multiAuthTemporarilyLocked";
+        }
+        return null;
+    }
+
     private void recordBruteForce(AuthenticationFlowContext context, UserModel user) {
         RealmModel realm = context.getRealm();
         if (realm.isBruteForceProtected()) {
             context.getSession().getProvider(BruteForceProtector.class)
                     // Keycloak 26.7+: last arg = auth categories; null always counts the failure.
                     .failedLogin(realm, user, context.getConnection(), context.getUriInfo(), null);
+        }
+    }
+
+    private static boolean hasPendingOtp(AuthenticationSessionModel authSession) {
+        return authSession.getAuthNote(MultiAuthConstants.NOTE_OTP_HASH) != null;
+    }
+
+    private static int readIntNote(AuthenticationSessionModel authSession, String note) {
+        String value = authSession.getAuthNote(note);
+        if (value == null) {
+            return 0;
+        }
+        try {
+            return Integer.parseInt(value);
+        } catch (NumberFormatException e) {
+            return 0;
         }
     }
 

@@ -1,6 +1,9 @@
 package com.mahesh.keycloak.multiauth.requiredaction;
 
+import java.util.List;
+
 import org.keycloak.Config;
+import org.keycloak.provider.ProviderConfigProperty;
 import org.keycloak.authentication.RequiredActionFactory;
 import org.keycloak.authentication.RequiredActionProvider;
 import org.keycloak.models.KeycloakSession;
@@ -21,6 +24,21 @@ public abstract class AbstractMpinRequiredActionFactory implements RequiredActio
     @Override
     public boolean isOneTimeAction() {
         return true;
+    }
+
+    /**
+     * Exposes Keycloak's standard "Maximum Age of Authentication" setting, so an
+     * application-initiated MPIN change (kc_action) forces a recent login —
+     * same protection as Update Password.
+     */
+    @Override
+    public boolean isConfigurable() {
+        return true;
+    }
+
+    @Override
+    public List<ProviderConfigProperty> getConfigMetadata() {
+        return MAX_AUTH_AGE_CONFIG_PROPERTIES;
     }
 
     @Override

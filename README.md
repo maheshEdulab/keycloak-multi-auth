@@ -200,25 +200,42 @@ the Email OTP tab no longer dead-ends. It shows **Send verification link**:
 
 ## Security notes (OWASP-aligned)
 
+> **Turn on brute-force detection** (Realm settings -> Security defenses ->
+> Brute force detection). MPIN and OTP lockout across sessions is enforced by it;
+> with it off, MPIN guesses are limited only per login attempt, the same as passwords.
+
 - **No plaintext secrets:** MPIN is PBKDF2-SHA512 (210k iters, per-user salt);
   OTP is salted-SHA-256 in the auth session only. Both compared constant-time.
-- **Brute force:** password path uses Keycloak's built-in checks; MPIN and OTP
-  failures call the `BruteForceProtector` and emit `INVALID_USER_CREDENTIALS`
-  events, so realm brute-force detection applies to all three.
-- **OTP hardening:** cryptographic RNG, one-time use (cleared on success),
-  automatic expiry, capped attempts, resend cooldown + cap, per-user binding
-  (replay-safe within the login attempt).
-- **Account enumeration:** MPIN/password login use generic errors. Email OTP
-  and *Forgot MPIN* deliberately say when no account / a disabled account /
-  an unverified email is found (friendlier, but it reveals whether an email
-  is registered). Rely on brute-force detection and rate limiting.
+- **Brute force:** every secret check (password, MPIN, *current* MPIN on Change
+  MPIN, OTP for login and for Forgot MPIN, current MPIN/password in the MPIN
+  required actions) refuses a locked account and records each wrong entry with
+  Keycloak's `BruteForceProtector` + an `*_ERROR` event. The required actions also
+  end the login after 5 wrong entries.
+- **OTP hardening:** cryptographic RNG, one-time use, expiry, capped attempts
+  (remaining count shown), cooldown on *every* send and a cap on total sends per
+  login attempt, plus a per-user cooldown shared by all sessions/cluster nodes
+  (Keycloak single-use store), so new tabs can't be used to flood an inbox.
+  Codes are bound to a user **and a purpose**: a Forgot-MPIN code can't sign in.
+- **Verified email:** with *Email OTP only for verified emails* on, no OTP (login
+  or Forgot MPIN) is ever sent to an unverified address; users get a signed
+  verification link instead (section 5a).
+- **Forgot MPIN** obeys the realm's *Forgot password* switch server-side.
+- **MPIN policy:** 4-8 digits; repeated digits (1111) and runs (1234, 9876) are
+  rejected everywhere an MPIN is set. An app-initiated (`kc_action`) Set MPIN
+  can't silently replace an existing MPIN, and the MPIN required actions expose
+  Keycloak's *Maximum Age of Authentication* setting.
+- **Account enumeration:** MPIN login and Change MPIN give one generic error for
+  unknown user / wrong MPIN. Email OTP, Forgot MPIN and the verification link
+  deliberately say when no account / a disabled account / an unverified email is
+  found (friendlier, but it reveals whether an email is registered).
 - **CSRF/XSS:** forms post to Keycloak's `${url.loginAction}` (CSRF-protected);
-  all output goes through FreeMarker auto-escaping. No inline secrets in logs.
+  output is FreeMarker auto-escaped; the login method is whitelisted server-side
+  before it's rendered. Logs carry usernames/ids, never submitted emails or codes.
 - **Config, not hardcode:** every limit is an admin setting with safe defaults
   and clamping.
 
 ## Compatibility
 Keycloak 26+, Quarkus distribution, Maven. Built/verified against Keycloak
-26.7.0 (26.7 changed `BruteForceProtector.failedLogin`, so build against the
+26.8.3 (26.7 changed `BruteForceProtector.failedLogin`, so build against the
 version you deploy to). Java 17 bytecode (runs on Keycloak's Java 21); set
 `<maven.compiler.release>21</maven.compiler.release>` to build for 21.

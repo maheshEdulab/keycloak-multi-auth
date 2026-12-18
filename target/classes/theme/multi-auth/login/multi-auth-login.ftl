@@ -1,5 +1,6 @@
 <#import "template.ftl" as layout>
-<@layout.registrationLayout displayMessage=true displayInfo=false; section>
+<#import "multi-auth-common.ftl" as ma>
+<@layout.registrationLayout displayMessage=false displayInfo=false; section>
     <#if section = "header">
         ${msg("multiAuthTitle")}
     <#elseif section = "form">
@@ -44,6 +45,7 @@
                     <form class="ma-form ma-panel <#if activeMethod == 'password'>ma-active</#if>"
                           data-method="password" action="${url.loginAction}" method="post" novalidate>
                         <input type="hidden" name="authMethod" value="password"/>
+                        <#if activeMethod == 'password'><@ma.alert/></#if>
                         <div class="ma-field">
                             <label for="ma-pw-username">${msg("multiAuthUsername")}</label>
                             <input id="ma-pw-username" class="ma-input" name="username" type="text"
@@ -85,6 +87,7 @@
                     <form class="ma-form ma-panel <#if activeMethod == 'mpin'>ma-active</#if>"
                           data-method="mpin" action="${url.loginAction}" method="post" novalidate>
                         <input type="hidden" name="authMethod" value="mpin"/>
+                        <#if activeMethod == 'mpin'><@ma.alert/></#if>
                         <#if mpinNotSet?? && mpinNotSet>
                             <div class="ma-note">${msg("multiAuthMpinNotSetHelp")}</div>
                         </#if>
@@ -124,6 +127,7 @@
                     <form class="ma-form ma-panel <#if activeMethod == 'email_otp'>ma-active</#if>"
                           data-method="email_otp" action="${url.loginAction}" method="post" novalidate>
                         <input type="hidden" name="authMethod" value="email_otp"/>
+                        <#if activeMethod == 'email_otp'><@ma.alert/></#if>
                         <div class="ma-field">
                             <label for="ma-otp-email">${msg("multiAuthEmail")}</label>
                             <input id="ma-otp-email" class="ma-input" name="email" type="email"
