@@ -1,5 +1,6 @@
 <#import "template.ftl" as layout>
-<@layout.registrationLayout displayMessage=true; section>
+<#import "multi-auth-common.ftl" as ma>
+<@layout.registrationLayout displayMessage=false; section>
     <#if section = "header">
         ${msg("multiAuthChangeMpinTitle")}
     <#elseif section = "form">
@@ -11,6 +12,7 @@
 
             <form class="ma-form" action="${url.loginAction}" method="post" novalidate>
                 <input type="hidden" name="authMethod" value="mpin"/>
+                <@ma.alert/>
 
                 <div class="ma-field">
                     <label for="ch-username">${msg("multiAuthUsername")}</label>

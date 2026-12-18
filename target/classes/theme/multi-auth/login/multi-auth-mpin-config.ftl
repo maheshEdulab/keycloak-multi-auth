@@ -1,5 +1,6 @@
 <#import "template.ftl" as layout>
-<@layout.registrationLayout displayMessage=true; section>
+<#import "multi-auth-common.ftl" as ma>
+<@layout.registrationLayout displayMessage=false; section>
     <#if section = "header">
         <#if mpinMode == "reset">
             ${msg("multiAuthResetMpinTitle")}
@@ -16,6 +17,7 @@
         <div class="ma-wrap">
             <div class="ma-brand"></div>
             <form class="ma-form" action="${url.loginAction}" method="post" novalidate>
+                <@ma.alert/>
 
                 <#if requireCurrentMpin?? && requireCurrentMpin>
                     <div class="ma-field">

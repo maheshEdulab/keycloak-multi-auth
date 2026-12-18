@@ -43,7 +43,10 @@ public final class MultiAuthConstants {
     public static final String NOTE_OTP_EXPIRY = "maOtpExpiry";       // epoch seconds
     public static final String NOTE_OTP_ATTEMPTS = "maOtpAttempts";   // remaining
     public static final String NOTE_OTP_LAST_SENT = "maOtpLastSent";  // epoch seconds
-    public static final String NOTE_OTP_RESENDS = "maOtpResends";     // used
+    public static final String NOTE_OTP_RESENDS = "maOtpResends";     // codes sent so far
+    public static final String NOTE_OTP_PURPOSE = "maOtpPurpose";     // LOGIN | MPIN_RESET
+    /** Wrong current-MPIN / password entries in the MPIN required action. */
+    public static final String NOTE_RA_FAILURES = "maRaFailures";
     public static final String NOTE_OTP_USER = "maOtpUserId";
 
     // --- email verification link (sent from the Email OTP tab) -------------

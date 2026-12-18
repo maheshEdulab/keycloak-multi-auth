@@ -7,7 +7,7 @@ services:
       - "8025:8025"   # web UI
 
   keycloak:
-    image: quay.io/keycloak/keycloak:26.2.0
+    image: quay.io/keycloak/keycloak:26.8.3
     command: ["start-dev"]
     depends_on:
       - mailhog

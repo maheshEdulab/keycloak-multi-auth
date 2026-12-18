@@ -9,6 +9,7 @@
 /app/src/main/java/com/mahesh/keycloak/multiauth/requiredaction/SetMpinRequiredActionFactory.java
 /app/src/main/java/com/mahesh/keycloak/multiauth/verifyemail/MultiAuthVerifyEmailActionTokenHandler.java
 /app/src/main/java/com/mahesh/keycloak/multiauth/credential/MpinCredentialProvider.java
+/app/src/main/java/com/mahesh/keycloak/multiauth/credential/MpinPolicy.java
 /app/src/main/java/com/mahesh/keycloak/multiauth/authenticator/MultiAuthAuthenticator.java
 /app/src/main/java/com/mahesh/keycloak/multiauth/authenticator/ResetMpinActionAuthenticatorFactory.java
 /app/src/main/java/com/mahesh/keycloak/multiauth/config/MultiAuthConfig.java
