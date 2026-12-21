@@ -1,3 +1,0 @@
-com.mahesh.keycloak.multiauth.authenticator.MultiAuthAuthenticatorFactory
-com.mahesh.keycloak.multiauth.authenticator.RequireMpinSetupAuthenticatorFactory
-com.mahesh.keycloak.multiauth.authenticator.ResetMpinActionAuthenticatorFactory

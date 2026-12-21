@@ -13,7 +13,21 @@ public final class MpinPolicy {
     }
 
     public static String validate(String mpin, String confirm) {
-        if (mpin == null || !mpin.matches(FORMAT)) {
+        return validate(mpin, confirm, null);
+    }
+
+    /**
+     * Validate an MPIN against format, weakness, and confirmation rules.
+     * When {@code exactLength} is non-null (4-8), enforces that exact digit count
+     * rather than allowing any 4-8 digit length.
+     */
+    public static String validate(String mpin, String confirm, Integer exactLength) {
+        if (exactLength != null) {
+            int len = Math.max(4, Math.min(8, exactLength));
+            if (mpin == null || !mpin.matches("\\d{" + len + "}")) {
+                return "multiAuthMpinInvalidExactLength";
+            }
+        } else if (mpin == null || !mpin.matches(FORMAT)) {
             return "multiAuthMpinInvalidFormat";
         }
         if (isWeak(mpin)) {

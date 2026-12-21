@@ -75,6 +75,14 @@ public class EmailOtpService {
         String otp = SecureOtp.generate(config.getOtpLength());
         byte[] salt = SecureOtp.newSalt();
 
+        try {
+            sendEmail(user, otp);
+        } catch (EmailException e) {
+            log.warnf("Failed to send email OTP to user %s: %s", user.getId(), e.getMessage());
+            releaseUserCooldown(session, authSession.getRealm(), user, "otp");
+            return SendResult.EMAIL_FAILED;
+        }
+
         authSession.setAuthNote(MultiAuthConstants.NOTE_OTP_HASH, SecureOtp.hash(otp, salt));
         authSession.setAuthNote(MultiAuthConstants.NOTE_OTP_SALT, Base64.getEncoder().encodeToString(salt));
         authSession.setAuthNote(MultiAuthConstants.NOTE_OTP_EXPIRY, String.valueOf(now + config.getOtpTtl()));
@@ -83,15 +91,7 @@ public class EmailOtpService {
         authSession.setAuthNote(MultiAuthConstants.NOTE_OTP_RESENDS, String.valueOf(sends + 1));
         authSession.setAuthNote(MultiAuthConstants.NOTE_OTP_USER, user.getId());
         authSession.setAuthNote(MultiAuthConstants.NOTE_OTP_PURPOSE, purpose.name());
-
-        try {
-            sendEmail(user, otp);
-            return SendResult.SENT;
-        } catch (EmailException e) {
-            log.warnf("Failed to send email OTP to user %s: %s", user.getId(), e.getMessage());
-            clear(authSession);
-            return SendResult.EMAIL_FAILED;
-        }
+        return SendResult.SENT;
     }
 
     private void sendEmail(UserModel user, String otp) throws EmailException {
@@ -191,8 +191,16 @@ public class EmailOtpService {
         if (cooldownSeconds <= 0) {
             return true;
         }
-        String key = "multi-auth:" + kind + ":" + realm.getId() + ":" + user.getId();
-        return session.singleUseObjects().putIfAbsent(key, cooldownSeconds);
+        return session.singleUseObjects().putIfAbsent(cooldownKey(realm, user, kind), cooldownSeconds);
+    }
+
+    /** Release a previously acquired per-user cooldown (e.g., when SMTP delivery fails). */
+    public static void releaseUserCooldown(KeycloakSession session, RealmModel realm, UserModel user, String kind) {
+        session.singleUseObjects().remove(cooldownKey(realm, user, kind));
+    }
+
+    private static String cooldownKey(RealmModel realm, UserModel user, String kind) {
+        return "multi-auth:" + kind + ":" + realm.getId() + ":" + user.getId();
     }
 
     private static int readInt(AuthenticationSessionModel authSession, String note, int fallback) {

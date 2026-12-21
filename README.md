@@ -55,7 +55,7 @@ keycloak-multi-auth/
 ## 1. Build
 
 ```bash
-mvn clean package -DskipTests
+mvn clean package
 # -> target/keycloak-multi-auth.jar
 ```
 
@@ -128,6 +128,19 @@ multi-auth-browser
    └─ Require MPIN Setup ................................. Required
 ```
 A user without an MPIN gets the **Set MPIN** page right after signing in.
+
+**Optional — add TOTP 2FA (custom Authenticator app).** Place Keycloak's built-in
+**OTP Form** (or **Conditional OTP**) right after `Multi-Auth Login` inside the sub-flow:
+```
+multi-auth-browser
+├─ Cookie ................................................ Alternative
+└─ login (sub-flow) ...................................... Alternative
+   ├─ Multi-Auth Login (Password / MPIN / Email OTP) .... Required
+   └─ OTP Form ........................................... Required
+```
+The `multi-auth` theme ships themed `login-config-totp.ftl` and `login-otp.ftl`
+templates tailored for a custom RFC 6238 TOTP authenticator app (customize copy
+in `messages_en.properties`).
 
 **Optional — reset MPIN from "Forgot password?".** In a copy of the
 **reset credentials** flow, add **"Reset MPIN Action"** (Required) after the

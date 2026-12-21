@@ -211,10 +211,11 @@ public class MultiAuthAuthenticator extends AbstractUsernameFormAuthenticator {
             return; // enabledUser has already challenged (disabled / brute-force)
         }
 
-        // MPIN not set: guide the user instead of failing.
+        // MPIN not set: return the same generic error as unknown user / wrong MPIN
+        // so the MPIN login tab cannot be used to enumerate valid usernames.
         if (!user.credentialManager().isConfiguredFor(MpinCredentialModel.TYPE)) {
-            this.mpinNotSet = true;
-            context.challenge(errorForm(context, "multiAuthMpinNotSet"));
+            context.getEvent().user(user).error(Errors.INVALID_USER_CREDENTIALS);
+            context.forceChallenge(errorForm(context, "multiAuthInvalidMpin"));
             return;
         }
 
@@ -244,9 +245,9 @@ public class MultiAuthAuthenticator extends AbstractUsernameFormAuthenticator {
             context.challenge(mpinChangeForm(context, "multiAuthMissingMpinChange"));
             return;
         }
-        String policyError = MpinPolicy.validate(newMpin, confirm);
+        String policyError = MpinPolicy.validate(newMpin, confirm, config.getMpinLength());
         if (policyError != null) {
-            context.challenge(mpinChangeForm(context, policyError));
+            context.challenge(mpinChangeForm(context, policyError, config.getMpinLength()));
             return;
         }
 
@@ -362,9 +363,9 @@ public class MultiAuthAuthenticator extends AbstractUsernameFormAuthenticator {
             context.challenge(mpinResetForm(context, "multiAuthMissingOtp", null));
             return;
         }
-        String policyError = MpinPolicy.validate(newMpin, confirm);
+        String policyError = MpinPolicy.validate(newMpin, confirm, config.getMpinLength());
         if (policyError != null) {
-            context.challenge(mpinResetForm(context, policyError, null));
+            context.challenge(mpinResetForm(context, policyError, null, config.getMpinLength()));
             return;
         }
 
@@ -405,11 +406,11 @@ public class MultiAuthAuthenticator extends AbstractUsernameFormAuthenticator {
                 MpinHash.encode(mpin, MpinHash.DEFAULT_ITERATIONS, mpin.length()));
     }
 
-    private Response mpinChangeForm(AuthenticationFlowContext context, String errorKey) {
+    private Response mpinChangeForm(AuthenticationFlowContext context, String errorKey, Object... params) {
         LoginFormsProvider form = context.form()
                 .setAttribute("mpinLength", config.getMpinLength())
                 .setAttribute("prefillUsername", prefillUsername == null ? "" : prefillUsername);
-        if (errorKey != null) form.setError(errorKey);
+        if (errorKey != null) form.setError(errorKey, params);
         return form.createForm(MultiAuthConstants.MPIN_CHANGE_TEMPLATE);
     }
 
@@ -582,6 +583,7 @@ public class MultiAuthAuthenticator extends AbstractUsernameFormAuthenticator {
                     .sendVerifyEmail(link, Math.max(1, TimeUnit.SECONDS.toMinutes(lifespan)));
         } catch (EmailException e) {
             log.warnf("Failed to send verification link to user '%s': %s", user.getUsername(), e.getMessage());
+            EmailOtpService.releaseUserCooldown(session, realm, user, "verify");
             context.getEvent().clone().event(EventType.SEND_VERIFY_EMAIL).user(user)
                     .detail(Details.EMAIL, user.getEmail()).error(Errors.EMAIL_SEND_FAILED);
             context.challenge(errorForm(context, "multiAuthOtpEmailFailed"));
