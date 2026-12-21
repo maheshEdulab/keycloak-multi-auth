@@ -9,14 +9,11 @@ import org.keycloak.TokenVerifier.Predicate;
 import org.keycloak.authentication.actiontoken.AbstractActionTokenHandler;
 import org.keycloak.authentication.actiontoken.ActionTokenContext;
 import org.keycloak.authentication.actiontoken.TokenUtils;
-
 import org.keycloak.events.Details;
 import org.keycloak.events.Errors;
 import org.keycloak.events.EventBuilder;
 import org.keycloak.events.EventType;
 import org.keycloak.forms.login.LoginFormsProvider;
-import org.keycloak.models.Constants;
-import org.keycloak.models.DefaultActionTokenKey;
 import org.keycloak.models.KeycloakSession;
 import org.keycloak.models.RealmModel;
 import org.keycloak.models.UserModel;
@@ -89,10 +86,12 @@ public class MultiAuthVerifyEmailActionTokenHandler
         if (!tokenContext.isAuthenticationSessionFresh()) {
             // Same browser as the login: Keycloak set the token's user as the
             // session's authenticated user — undo that, the link is not a login.
-            authSession.setAuthenticatedUser(null);
-            authSession.removeAuthNote(DefaultActionTokenKey.ACTION_TOKEN_USER_ID);
-            authSession.removeAuthNote(Constants.KEY);
-            authSession.setAuthNote(MultiAuthConstants.NOTE_EMAIL_VERIFIED_NOTICE, user.getEmail());
+            // Since 26.8.3 the user can't be changed or cleared with
+            // setAuthenticatedUser(); resetAuthentication() is the supported way.
+            // It also clears the auth notes, so the notice must be set after it.
+            String verifiedEmail = user.getEmail();
+            authSession.resetAuthentication();
+            authSession.setAuthNote(MultiAuthConstants.NOTE_EMAIL_VERIFIED_NOTICE, verifiedEmail);
 
             // Back to the login page; MultiAuthAuthenticator#authenticate picks up
             // the note and opens the Email OTP tab.

@@ -235,7 +235,7 @@ the Email OTP tab no longer dead-ends. It shows **Send verification link**:
   and clamping.
 
 ## Compatibility
-Keycloak 26+, Quarkus distribution, Maven. Built/verified against Keycloak
-26.8.3 (26.7 changed `BruteForceProtector.failedLogin`, so build against the
-version you deploy to). Java 17 bytecode (runs on Keycloak's Java 21); set
+**Keycloak 26.8.3 or newer**, Quarkus distribution, Maven. Built/verified against
+26.8.3. The jar does not work on older versions (e.g. 26.7.2): the verification
+link uses `AuthenticationSessionModel.resetAuthentication()`, added in 26.8.3. Java 17 bytecode (runs on Keycloak's Java 21); set
 `<maven.compiler.release>21</maven.compiler.release>` to build for 21.
