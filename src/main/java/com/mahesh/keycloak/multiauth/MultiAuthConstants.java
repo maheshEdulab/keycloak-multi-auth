@@ -71,7 +71,9 @@ public final class MultiAuthConstants {
     public static final String CFG_SMTP_SENDER_NAME = "smtpSenderName";
 
     // --- defaults ----------------------------------------------------------
-    public static final int DEFAULT_MPIN_LENGTH = 6;
+    public static final int MPIN_MIN_LENGTH = 4;
+    public static final int MPIN_MAX_LENGTH = 8;
+    public static final int DEFAULT_MPIN_LENGTH = MPIN_MIN_LENGTH;
     public static final int DEFAULT_OTP_LENGTH = 6;
     public static final int DEFAULT_OTP_TTL = 300;              // 5 minutes
     public static final int DEFAULT_OTP_MAX_ATTEMPTS = 3;

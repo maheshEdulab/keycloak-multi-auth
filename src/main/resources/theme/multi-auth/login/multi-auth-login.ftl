@@ -100,7 +100,7 @@
                             <label for="ma-mpin-pin">${msg("multiAuthMpin")}</label>
                             <div class="ma-input-wrap">
                                 <input id="ma-mpin-pin" class="ma-input" name="mpin" type="password"
-                                       inputmode="numeric" pattern="[0-9]*" maxlength="${mpinLength?c}"
+                                       inputmode="numeric" pattern="[0-9]*" maxlength="8"
                                        autocomplete="off" placeholder="${msg('multiAuthMpinPlaceholder')}"/>
                                 <button type="button" class="ma-eye" data-target="ma-mpin-pin" aria-label="Show"></button>
                             </div>

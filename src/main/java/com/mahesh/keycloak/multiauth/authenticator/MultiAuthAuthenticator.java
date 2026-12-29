@@ -245,9 +245,14 @@ public class MultiAuthAuthenticator extends AbstractUsernameFormAuthenticator {
             context.challenge(mpinChangeForm(context, "multiAuthMissingMpinChange"));
             return;
         }
-        String policyError = MpinPolicy.validate(newMpin, confirm, config.getMpinLength());
+        Integer exactLength = config.getConfiguredMpinLength();
+        String policyError = MpinPolicy.validate(newMpin, confirm, exactLength);
         if (policyError != null) {
-            context.challenge(mpinChangeForm(context, policyError, config.getMpinLength()));
+            if (exactLength != null) {
+                context.challenge(mpinChangeForm(context, policyError, exactLength));
+            } else {
+                context.challenge(mpinChangeForm(context, policyError));
+            }
             return;
         }
 
@@ -363,9 +368,14 @@ public class MultiAuthAuthenticator extends AbstractUsernameFormAuthenticator {
             context.challenge(mpinResetForm(context, "multiAuthMissingOtp", null));
             return;
         }
-        String policyError = MpinPolicy.validate(newMpin, confirm, config.getMpinLength());
+        Integer exactLength = config.getConfiguredMpinLength();
+        String policyError = MpinPolicy.validate(newMpin, confirm, exactLength);
         if (policyError != null) {
-            context.challenge(mpinResetForm(context, policyError, null, config.getMpinLength()));
+            if (exactLength != null) {
+                context.challenge(mpinResetForm(context, policyError, null, exactLength));
+            } else {
+                context.challenge(mpinResetForm(context, policyError, null));
+            }
             return;
         }
 
@@ -575,6 +585,10 @@ public class MultiAuthAuthenticator extends AbstractUsernameFormAuthenticator {
                 .build(realm.getName())
                 .toString();
 
+        // Record send attempt before SMTP delivery so failed sends stay rate-limited.
+        authSession.setAuthNote(MultiAuthConstants.NOTE_VERIFY_LAST_SENT, String.valueOf(now));
+        authSession.setAuthNote(MultiAuthConstants.NOTE_VERIFY_SENDS, String.valueOf(sends + 1));
+
         try {
             session.getProvider(EmailTemplateProvider.class)
                     .setRealm(realm)
@@ -583,15 +597,12 @@ public class MultiAuthAuthenticator extends AbstractUsernameFormAuthenticator {
                     .sendVerifyEmail(link, Math.max(1, TimeUnit.SECONDS.toMinutes(lifespan)));
         } catch (EmailException e) {
             log.warnf("Failed to send verification link to user '%s': %s", user.getUsername(), e.getMessage());
-            EmailOtpService.releaseUserCooldown(session, realm, user, "verify");
             context.getEvent().clone().event(EventType.SEND_VERIFY_EMAIL).user(user)
                     .detail(Details.EMAIL, user.getEmail()).error(Errors.EMAIL_SEND_FAILED);
             context.challenge(errorForm(context, "multiAuthOtpEmailFailed"));
             return;
         }
 
-        authSession.setAuthNote(MultiAuthConstants.NOTE_VERIFY_LAST_SENT, String.valueOf(now));
-        authSession.setAuthNote(MultiAuthConstants.NOTE_VERIFY_SENDS, String.valueOf(sends + 1));
         context.getEvent().clone().event(EventType.SEND_VERIFY_EMAIL).user(user)
                 .detail(Details.EMAIL, user.getEmail()).success();
         log.debugf("Verification link sent to user '%s'", user.getUsername());

@@ -37,8 +37,27 @@ public class MultiAuthConfig {
     }
 
     // --- MPIN --------------------------------------------------------------
+    /**
+     * Exact MPIN length explicitly configured by the realm admin (clamped 4-8),
+     * or {@code null} when unset (meaning any 4-8 digit MPIN is accepted).
+     */
+    public Integer getConfiguredMpinLength() {
+        String value = config.get(MultiAuthConstants.CFG_MPIN_LENGTH);
+        if (value == null || value.isBlank()) {
+            return null;
+        }
+        try {
+            return clamp(Integer.parseInt(value.trim()),
+                    MultiAuthConstants.MPIN_MIN_LENGTH, MultiAuthConstants.MPIN_MAX_LENGTH);
+        } catch (NumberFormatException e) {
+            return null;
+        }
+    }
+
+    /** Max MPIN input length for UI forms (configured exact length, or 8 when unset). */
     public int getMpinLength() {
-        return clamp(getInt(MultiAuthConstants.CFG_MPIN_LENGTH, MultiAuthConstants.DEFAULT_MPIN_LENGTH), 4, 8);
+        Integer configured = getConfiguredMpinLength();
+        return configured != null ? configured : MultiAuthConstants.MPIN_MAX_LENGTH;
     }
 
     // --- OTP ---------------------------------------------------------------

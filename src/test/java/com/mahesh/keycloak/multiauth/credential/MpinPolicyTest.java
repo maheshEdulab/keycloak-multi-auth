@@ -10,12 +10,17 @@ class MpinPolicyTest {
     @Test
     void acceptsValidMpinWithoutExactLength() {
         assertNull(MpinPolicy.validate("4829", "4829"));
+        assertNull(MpinPolicy.validate("48291", "48291"));
         assertNull(MpinPolicy.validate("482910", "482910"));
+        assertNull(MpinPolicy.validate("4829103", "4829103"));
         assertNull(MpinPolicy.validate("48291037", "48291037"));
+        assertNull(MpinPolicy.validate("4829", "4829", null));
     }
 
     @Test
     void enforcesExactLengthWhenConfigured() {
+        assertNull(MpinPolicy.validate("4829", "4829", 4));
+        assertEquals("multiAuthMpinInvalidExactLength", MpinPolicy.validate("482910", "482910", 4));
         assertNull(MpinPolicy.validate("482910", "482910", 6));
         assertEquals("multiAuthMpinInvalidExactLength", MpinPolicy.validate("4829", "4829", 6));
         assertEquals("multiAuthMpinInvalidExactLength", MpinPolicy.validate("48291037", "48291037", 6));
